@@ -82,7 +82,9 @@ async function save() { await kvSet('data', D); }
 /* Berechnungen                                                        */
 /* ------------------------------------------------------------------ */
 
-const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.created || 0) - (b.created || 0));
+// Gleicher Tag: Inventur zählt immer zuletzt (= Stand am Ende des Tages)
+const invRank = t => (t.type === 'inventur' ? 1 : 0);
+const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (invRank(a) - invRank(b)) || ((a.created || 0) - (b.created || 0)));
 
 // Bestand chronologisch berechnen. Eine Inventur setzt den Bestand am Lagerort auf den gezählten Wert.
 function compute(until) {
@@ -667,26 +669,22 @@ function viewForm(m, q) {
     if (!p || p.id === '__new' || type === 'historie' || type === 'inventur') { box.innerHTML = ''; return; }
     const loc = $('#fLoc') && $('#fLoc').value;
     const date = $('#fDate').value || today();
-    const { stock } = compute({ date, created: t ? t.created : Date.now(), excludeId: t && t.id });
+    const { stock } = compute({ date, type, created: t ? t.created : Date.now(), excludeId: t && t.id });
     const cur = (stock[p.id] || {})[loc] || 0;
     const qv = qw.get();
     let msg = `Bestand an diesem Lager: <b>${fmtQ(cur, p)}</b>`;
     if ((type === 'entnahme' || type === 'umlagern') && qv && qv.qty > cur + 1e-9) msg = `⚠️ Mehr als am Lager ist (${fmtQ(cur, p)}). Speichern geht trotzdem – später Inventur machen.`;
     let invWarn = '';
     if (type === 'kauf' || type === 'entnahme') {
-      const created = t ? t.created : Date.now();
-      const inv = D.tx.filter(x => x.type === 'inventur' && x.productId === p.id && x.loc === loc && (!t || x.id !== t.id)
-        && (x.date > date || (x.date === date && (x.created || 0) < created))).sort(byDate).pop();
-      if (inv) invWarn = `<div class="${inv.date === date ? 'warn' : 'info'}">${inv.date === date ? '⚠️ ' : 'ℹ️ '}Für dieses Produkt gibt es eine <b>Inventur vom ${fmtDate(inv.date)}</b>. ${inv.date === date
-        ? `Mit diesem Datum ${type === 'kauf' ? 'kommt die Menge zum gezählten Bestand <b>dazu</b>' : 'wird die Menge vom gezählten Bestand <b>abgezogen</b>'}. Ist ${type === 'kauf' ? 'der Einkauf' : 'die Entnahme'} schon vor der Inventur passiert, bitte das <b>echte Datum</b> (vor dem ${fmtDate(inv.date)}) eintragen – sonst stimmt der Bestand nicht.`
-        : `Weil ${type === 'kauf' ? 'der Einkauf' : 'die Entnahme'} davor liegt, ändert sich der gezählte Bestand nicht – ${type === 'kauf' ? 'er zählt aber als Zukauf in der Auswertung' : 'sie zählt aber als Verbrauch in der Auswertung'}.`}</div>`;
+      const inv = D.tx.filter(x => x.type === 'inventur' && x.productId === p.id && x.loc === loc && x.date >= date).sort(byDate)[0];
+      if (inv) invWarn = `<div class="info">ℹ️ Für dieses Produkt gibt es eine <b>Inventur vom ${fmtDate(inv.date)}</b>${inv.date === date ? ' (gleicher Tag)' : ''}. ${type === 'kauf' ? 'Dieser Einkauf' : 'Diese Entnahme'} ist darin schon enthalten – der gezählte Bestand ändert sich nicht, ${type === 'kauf' ? 'aber die Menge zählt als Zukauf' : 'aber die Menge zählt als Verbrauch'} in der Auswertung.${inv.date === date ? ` Ist die Ware erst <b>nach</b> dem Zählen ${type === 'kauf' ? 'gekommen' : 'entnommen worden'}, bitte den nächsten Tag als Datum wählen.` : ''}</div>`;
     }
     box.innerHTML = `<div class="${msg.startsWith('⚠️') ? 'warn' : 'muted small'}" style="margin:-4px 0 12px">${msg}</div>${invWarn}`;
   }
   function updInv() {
     const box = $('#invInfo'); if (!box || type !== 'inventur') return;
     const p = curProduct(); if (!p || p.id === '__new') { box.innerHTML = ''; return; }
-    const { stock } = compute({ date: $('#fDate').value || today(), created: t ? t.created : Date.now(), excludeId: t && t.id });
+    const { stock } = compute({ date: $('#fDate').value || today(), type, created: t ? t.created : Date.now(), excludeId: t && t.id });
     const cur = (stock[p.id] || {})[$('#fLoc').value] || 0;
     const qv = qw.get();
     const diff = qv ? qv.qty - cur : null;
