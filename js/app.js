@@ -512,8 +512,8 @@ async function openViewer(id) {
   sh.onclick = () => navigator.share({ files: [file], title: 'Rechnung' }).catch(() => { });
 }
 
-function photoSection() {
-  return `<label class="f"><span>Rechnung / Lieferschein (Foto)</span></label>
+function photoSection(label = 'Rechnung / Lieferschein (Foto)') {
+  return `<label class="f"><span>${label}</span></label>
     <div class="photo-btns">
       <label class="btn primary" for="camIn"><span class="big">📷</span> Foto machen</label>
       <label class="btn" for="galIn"><span class="big">🖼️</span> Aus Galerie</label>
@@ -601,6 +601,9 @@ function viewForm(m, q) {
       <label class="f"><span>Lieferant</span>${selectWithNew('fSupp', 'suppliers', v.supplier || (t ? '' : (D.suppliers.find(s => !s.hidden) || {}).id), { allowNone: true })}</label>
       <label class="f"><span>Rechnungsnummer (optional)</span><input id="fInv" value="${esc(v.invoice)}"></label>
       ${photoSection()}`;
+  }
+  if (type === 'inventur' || type === 'entnahme' || type === 'umlagern') {
+    html += `<details class="more" ${photos.length ? 'open' : ''}><summary>📷 Foto dazu (optional)</summary>${photoSection()}</details>`;
   }
   if (type === 'entnahme' || (type === 'historie')) {
     html += `<label class="f" id="purpL" ${type === 'historie' && v.hist !== 'verbrauch' ? 'hidden' : ''}><span>Wofür? (optional)</span>${selectWithNew('fPurp', 'purposes', v.purpose, { allowNone: true })}</label>`;
