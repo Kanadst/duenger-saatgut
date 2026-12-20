@@ -5,7 +5,7 @@ import { packsFor, DEFAULT_PRODUCTS, DEFAULT_LOCATIONS, DEFAULT_SUPPLIERS, DEFAU
 /* Grundlagen                                                          */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 let D = null;                 // alle Daten (außer Fotos)
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -1141,12 +1141,13 @@ function viewListEdit(m) {
 const blobToDataUrl = b => new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); });
 const dataUrlToBlob = async u => (await fetch(u)).blob();
 
-async function buildBackup() {
+async function buildBackup(asText = false) {
   const photos = await photoAll();
   const used = new Set(D.tx.flatMap(t => t.photos || []));
   const ph = [];
   for (const p of photos) if (used.has(p.id)) ph.push({ id: p.id, created: p.created, blob: await blobToDataUrl(p.blob), thumb: p.thumb ? await blobToDataUrl(p.thumb) : null });
   const json = JSON.stringify({ app: 'duenger-saatgut', format: 1, appVersion: APP_VERSION, exported: new Date().toISOString(), data: D, photos: ph });
+  if (asText) return new File([json], `duenger-saatgut-sicherung-${today()}.txt`, { type: 'text/plain' });
   return new File([json], `duenger-saatgut-sicherung-${today()}.json`, { type: 'application/json' });
 }
 function download(file) {
@@ -1191,24 +1192,41 @@ async function viewSicherung() {
     <div class="card">
       <div class="muted small">Letzte Sicherung: <b>${lb}</b><br>${D.tx.length} Buchungen · ${D.products.length} Produkte${est ? ' · ' + est : ''}${persisted === false ? '<br>⚠️ Speicher noch nicht als dauerhaft markiert – App am besten vom Startbildschirm öffnen.' : ''}</div>
       <div class="spacer"></div>
-      <button class="btn primary block" id="bShare">💾 Sicherung erstellen &amp; speichern</button>
-      <div class="small muted" style="margin-top:6px">Du kannst sie dann z. B. in Google Drive ablegen oder per E-Mail senden. Enthält alle Buchungen und Rechnungsfotos.</div>
+      <button class="btn primary block" id="bSend">📧 Sicherung per E-Mail / Drive senden</button>
+      <div class="spacer"></div>
+      <button class="btn block" id="bShare">💾 Sicherung aufs Handy speichern (Download)</button>
+      <div class="small muted" style="margin-top:6px">Enthält alle Buchungen und Rechnungsfotos. Am sichersten ist eine Kopie <b>außerhalb</b> des Handys – also per E-Mail an dich selbst oder in Google Drive.</div>
     </div>
     <h2>Für Excel</h2>
     <div class="card"><button class="btn block" id="bCsv">📄 Alle Buchungen als Excel-Datei (CSV)</button></div>
     <h2>Sicherung einspielen</h2>
     <div class="card">
       <label class="btn block" for="impReplace">♻️ Sicherung wiederherstellen (ersetzt alles)</label>
-      <input type="file" id="impReplace" accept=".json,application/json">
+      <input type="file" id="impReplace" accept=".json,.txt,application/json,text/plain">
       <div class="spacer"></div>
       <label class="btn block" for="impMerge">➕ Daten hinzufügen (z. B. Vorjahreszahlen)</label>
-      <input type="file" id="impMerge" accept=".json,application/json">
+      <input type="file" id="impMerge" accept=".json,.txt,application/json,text/plain">
       <div class="small muted" style="margin-top:6px">„Hinzufügen“ übernimmt Buchungen aus einer Datei zusätzlich zu den vorhandenen. Doppelte Buchungen werden übersprungen.</div>
     </div>`);
   $('#bShare').onclick = async () => {
     toast('Sicherung wird erstellt …');
-    const f = await buildBackup();
-    if (await shareOrDownload(f, 'Dünger & Saatgut – Sicherung')) { D.meta.lastBackup = Date.now(); await save(); toast('Sicherung erstellt ✔'); viewSicherung(); }
+    download(await buildBackup());
+    D.meta.lastBackup = Date.now(); await save(); toast('Sicherung im Download-Ordner gespeichert ✔'); viewSicherung();
+  };
+  $('#bSend').onclick = async () => {
+    toast('Sicherung wird erstellt …');
+    const f = await buildBackup(true);
+    if (navigator.canShare && navigator.canShare({ files: [f] })) {
+      try {
+        await navigator.share({ files: [f], title: 'Dünger & Saatgut – Sicherung', text: `Datensicherung Dünger & Saatgut vom ${new Date().toLocaleDateString('de-AT')}` });
+        D.meta.lastBackup = Date.now(); await save(); toast('Sicherung gesendet ✔'); viewSicherung();
+      } catch (e) { if (e.name !== 'AbortError') toast('Teilen hat nicht geklappt – bitte „aufs Handy speichern“ verwenden.'); }
+    } else {
+      download(f);
+      D.meta.lastBackup = Date.now(); await save();
+      toast('Teilen geht hier nicht – Datei wurde heruntergeladen.');
+      viewSicherung();
+    }
   };
   $('#bCsv').onclick = () => shareOrDownload(buildCsv(), 'Dünger & Saatgut – Buchungen');
   $('#impReplace').onchange = e => importFile(e.target, 'replace');
