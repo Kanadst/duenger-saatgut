@@ -672,7 +672,16 @@ function viewForm(m, q) {
     const qv = qw.get();
     let msg = `Bestand an diesem Lager: <b>${fmtQ(cur, p)}</b>`;
     if ((type === 'entnahme' || type === 'umlagern') && qv && qv.qty > cur + 1e-9) msg = `⚠️ Mehr als am Lager ist (${fmtQ(cur, p)}). Speichern geht trotzdem – später Inventur machen.`;
-    box.innerHTML = `<div class="${msg.startsWith('⚠️') ? 'warn' : 'muted small'}" style="margin:-4px 0 12px">${msg}</div>`;
+    let invWarn = '';
+    if (type === 'kauf' || type === 'entnahme') {
+      const created = t ? t.created : Date.now();
+      const inv = D.tx.filter(x => x.type === 'inventur' && x.productId === p.id && x.loc === loc && (!t || x.id !== t.id)
+        && (x.date > date || (x.date === date && (x.created || 0) < created))).sort(byDate).pop();
+      if (inv) invWarn = `<div class="${inv.date === date ? 'warn' : 'info'}">${inv.date === date ? '⚠️ ' : 'ℹ️ '}Für dieses Produkt gibt es eine <b>Inventur vom ${fmtDate(inv.date)}</b>. ${inv.date === date
+        ? `Mit diesem Datum ${type === 'kauf' ? 'kommt die Menge zum gezählten Bestand <b>dazu</b>' : 'wird die Menge vom gezählten Bestand <b>abgezogen</b>'}. Ist ${type === 'kauf' ? 'der Einkauf' : 'die Entnahme'} schon vor der Inventur passiert, bitte das <b>echte Datum</b> (vor dem ${fmtDate(inv.date)}) eintragen – sonst stimmt der Bestand nicht.`
+        : `Weil ${type === 'kauf' ? 'der Einkauf' : 'die Entnahme'} davor liegt, ändert sich der gezählte Bestand nicht – ${type === 'kauf' ? 'er zählt aber als Zukauf in der Auswertung' : 'sie zählt aber als Verbrauch in der Auswertung'}.`}</div>`;
+    }
+    box.innerHTML = `<div class="${msg.startsWith('⚠️') ? 'warn' : 'muted small'}" style="margin:-4px 0 12px">${msg}</div>${invWarn}`;
   }
   function updInv() {
     const box = $('#invInfo'); if (!box || type !== 'inventur') return;
