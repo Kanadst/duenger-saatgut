@@ -5,7 +5,7 @@ import { packsFor, DEFAULT_PRODUCTS, DEFAULT_LOCATIONS, DEFAULT_SUPPLIERS, DEFAU
 /* Grundlagen                                                          */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 let D = null;                 // alle Daten (außer Fotos)
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -1282,7 +1282,17 @@ async function start() {
   if (!location.hash) location.replace('#/bestand');
   await render();
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
-    navigator.serviceWorker.register('sw.js').catch(() => { });
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloaded) return;
+      reloaded = true;
+      location.reload();   // neue Version sofort anzeigen
+    });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => { });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => { });
+    });
   }
 }
 start().catch(err => { V(`<div class="warn">Fehler beim Start: ${esc(err.message)}</div>`); console.error(err); });
