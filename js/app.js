@@ -5,7 +5,7 @@ import { packsFor, DEFAULT_PRODUCTS, DEFAULT_LOCATIONS, DEFAULT_SUPPLIERS, DEFAU
 /* Grundlagen                                                          */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = '1.2.2';
+const APP_VERSION = '1.3.0';
 let D = null;                 // alle Daten (außer Fotos)
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -89,24 +89,53 @@ const byDate = (a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (invRank(
 // Bestand chronologisch berechnen. Eine Inventur setzt den Bestand am Lagerort auf den gezählten Wert.
 function compute(until) {
   const stock = {}; const invDelta = {};
+  // packs[produkt][lager][gebinde] = kg  (Gebinde-Schlüssel "Label|Größe", lose Ware = "lose")
+  const packs = {};
   const add = (p, l, q) => { (stock[p] ||= {}); stock[p][l] = (stock[p][l] || 0) + q; };
+  const pb = (p, l) => { ((packs[p] ||= {})[l] ||= {}); return packs[p][l]; };
+  const keyOf = t => (t.packSize ? `${t.packLabel}|${t.packSize}` : 'lose');
+  const take = (b, kg, pref) => {   // kg aus den Gebinden nehmen: zuerst das gewählte, dann lose, dann das größte
+    const removed = {};
+    const order = [pref, 'lose', ...Object.keys(b).sort((x, y) => b[y] - b[x])].filter((k, i, a) => k && a.indexOf(k) === i);
+    let rest = kg;
+    for (const k of order) {
+      if (rest <= 1e-9) break;
+      const have = b[k] || 0; if (have <= 0) continue;
+      const n = Math.min(have, rest); b[k] = have - n; removed[k] = (removed[k] || 0) + n; rest -= n;
+    }
+    if (rest > 1e-9) { b.lose = (b.lose || 0) - rest; removed.lose = (removed.lose || 0) + rest; }
+    return removed;
+  };
   const list = D.tx.filter(t => t.type !== 'historie').sort(byDate);
   for (const t of list) {
     if (until && (t.id === until.excludeId)) continue;
     if (until && byDate(t, until) >= 0) continue;
+    const p = t.productId;
     switch (t.type) {
-      case 'kauf': add(t.productId, t.loc, t.qty); break;
-      case 'entnahme': add(t.productId, t.loc, -t.qty); break;
-      case 'umlagern': add(t.productId, t.loc, -t.qty); add(t.productId, t.toLoc, t.qty); break;
+      case 'kauf': add(p, t.loc, t.qty); { const b = pb(p, t.loc), k = keyOf(t); b[k] = (b[k] || 0) + t.qty; } break;
+      case 'entnahme': add(p, t.loc, -t.qty); take(pb(p, t.loc), t.qty, t.packSize ? keyOf(t) : null); break;
+      case 'umlagern': {
+        add(p, t.loc, -t.qty); add(p, t.toLoc, t.qty);
+        const moved = take(pb(p, t.loc), t.qty, t.packSize ? keyOf(t) : null), b2 = pb(p, t.toLoc);
+        for (const [k, v] of Object.entries(moved)) b2[k] = (b2[k] || 0) + v;
+        break;
+      }
       case 'inventur': {
-        const before = (stock[t.productId] || {})[t.loc] || 0;
+        const before = (stock[p] || {})[t.loc] || 0;
         invDelta[t.id] = t.qty - before;
-        add(t.productId, t.loc, t.qty - before);
+        add(p, t.loc, t.qty - before);
+        const b = pb(p, t.loc);
+        if (t.packSize) { for (const k of Object.keys(b)) delete b[k]; b[keyOf(t)] = t.qty; }
+        else {
+          const pos = Object.entries(b).filter(([, v]) => v > 0), sum = pos.reduce((a, [, v]) => a + v, 0);
+          for (const k of Object.keys(b)) delete b[k];
+          if (sum > 0) for (const [k, v] of pos) b[k] = v * t.qty / sum; else b.lose = t.qty;
+        }
         break;
       }
     }
   }
-  return { stock, invDelta };
+  return { stock, invDelta, packs };
 }
 const totalOf = m => Object.values(m || {}).reduce((a, b) => a + b, 0);
 const round = (x, d = 3) => Math.round(x * 10 ** d) / 10 ** d;
@@ -215,20 +244,28 @@ const V = html => { $('#view').innerHTML = html; };
 
 const ui = { cat: 'alle', loc: 'alle', vYear: 'alle', vType: 'alle', vProd: 'alle', aYear: thisYear(), aMonth: 'duenger', aCmp: 'duenger' };
 
-// Gebinde für die Umrechnung: vom letzten echten Einkauf / der letzten Inventur mit Gebinde (keine Nachträge)
-function stockPack(p) {
-  const t = D.tx.filter(x => x.productId === p.id && (x.type === 'kauf' || x.type === 'inventur') && x.packSize).sort(byDate).pop();
-  return t ? { l: t.packLabel, s: t.packSize } : p.lastPack;
-}
-function approxPacks(p, q) {
-  const lp = stockPack(p);
-  if (!lp || !lp.s || q <= 0) return '';
-  if (p.unit === 'E' && lp.s === 1) return q >= 1 ? `${nf(q * 50000, 0)} Körner` : '';
-  return `≈ ${nf(q / lp.s, 1)} × ${lp.l}`;
+// Zeigt, in welchen Gebinden der Bestand liegt, z. B. „13 × Big Bag 600 kg“ oder „2 × Sack 25 kg + 15 kg offen“
+function packText(p, buckets) {
+  const sum = {};
+  for (const b of buckets) for (const [k, v] of Object.entries(b || {})) sum[k] = (sum[k] || 0) + v;
+  const parts = []; let loose = 0;
+  for (const [k, v] of Object.entries(sum)) {
+    if (round(v) <= 0) continue;
+    if (k === 'lose') { loose += v; continue; }
+    const [l, sz] = k.split('|'); const s = Number(sz);
+    const n = v / s, full = Math.floor(n + 1e-9), part = round(v - full * s);
+    if (full > 0) parts.push({ s, t: `${nf(full, 0)} × ${l}` });
+    if (part > 0) parts.push({ s: s - 0.1, t: `1 × ${l} angebrochen (${fmtQ(part, p)})` });
+  }
+  parts.sort((a, b) => b.s - a.s);
+  const out = parts.map(x => x.t);
+  if (round(loose) > 0 && out.length) out.push(`${fmtQ(loose, p)} offen / lose`);
+  if (p.unit === 'E') { const tot = Object.values(sum).reduce((a, v) => a + Math.max(0, v), 0); if (tot > 0) out.push(`${nf(tot * 50000, 0)} Körner`); }
+  return out.join(' + ');
 }
 
 function viewBestand() {
-  const { stock } = compute();
+  const { stock, packs } = compute();
   const locs = D.locations.filter(l => !l.hidden);
   const prods = D.products.filter(p => (ui.cat === 'alle' || p.cat === ui.cat));
   const rows = [];
@@ -237,7 +274,7 @@ function viewBestand() {
     const q = ui.loc === 'alle' ? totalOf(m) : (m[ui.loc] || 0);
     const qr = round(q);
     if (p.hidden && qr === 0) continue;
-    rows.push({ p, q: qr, m });
+    rows.push({ p, q: qr, m, pk: ui.loc === 'alle' ? Object.values(packs[p.id] || {}) : [(packs[p.id] || {})[ui.loc]] });
   }
   rows.sort((a, b) => (b.q !== 0) - (a.q !== 0) || (a.p.cat === b.p.cat ? 0 : a.p.cat === 'duenger' ? -1 : 1) || a.p.name.localeCompare(b.p.name, 'de'));
 
@@ -271,7 +308,7 @@ function viewBestand() {
     const big = isKg(p) && Math.abs(r.q) >= 1000 ? `<small>${nf(r.q / 1000, 2)} t</small>` : '';
     return `<a class="card stock ${r.q === 0 ? 'zero' : ''}" href="#/produkt/${p.id}">
       <div><div class="name">${esc(p.name)} ${p.cat === 'saatgut' ? '<span class="badge seed">Saatgut</span>' : ''}</div>
-        ${r.q > 0 ? `<div class="locs">${esc(approxPacks(p, r.q))}</div>` : ''}
+        ${r.q > 0 && packText(p, r.pk) ? `<div class="locs">${esc(packText(p, r.pk))}</div>` : ''}
         ${locLine ? `<div class="locs">${locLine}</div>` : ''}
         ${r.q < 0 ? `<div class="locs" style="color:var(--danger)">Minus-Bestand – bitte Inventur machen</div>` : ''}</div>
       <div class="qty">${fmtQ(r.q, p)}${big}</div></a>`;
@@ -290,7 +327,7 @@ function viewProdukt(m) {
   const p = prod(m[1]);
   if (!p) return V(`<div class="empty">Produkt nicht gefunden.</div>`);
   setTitle(p.name);
-  const { stock, invDelta } = compute();
+  const { stock, invDelta, packs } = compute();
   const sm = stock[p.id] || {};
   const tot = round(totalOf(sm));
   const yd = yearData(thisYear()).P[p.id] || { buy: 0, use: 0 };
@@ -301,7 +338,7 @@ function viewProdukt(m) {
       <div class="muted small">${esc(nut)}</div>
       <div style="font-size:2rem;font-weight:700;margin:6px 0">${fmtQ(tot, p)}</div>
       ${isKg(p) && tot >= 1000 ? `<div class="muted">${nf(tot / 1000, 2)} t</div>` : ''}
-      <div class="muted small">${esc(approxPacks(p, tot))}</div>
+      <div class="muted small">${esc(packText(p, Object.values(packs[p.id] || {})))}</div>
       ${Object.keys(sm).length > 1 ? `<div class="spacer"></div>${Object.entries(sm).filter(([, v]) => round(v) !== 0).map(([l, v]) => `<div class="row small"><span>${esc(listName('locations', l))}</span><b style="text-align:right">${fmtQ(v, p)}</b></div>`).join('')}` : ''}
     </div>
     <div class="quick">
