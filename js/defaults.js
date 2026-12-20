@@ -31,7 +31,7 @@ export const DEFAULT_PRODUCTS = [
   d('NP 18/46 (DAP)', { N: 18, P: 46 }),
   d('Alzon 46', { N: 46 }),
   d('Harnstoff 46', { N: 46 }),
-  d('NAC 27', { N: 27 }),
+  d('NAC 27 (KAS 27 % Gran, Linzer)', { N: 27 }),
   d('Kali 60', { K: 60 }),
   d('NPK 15-15-15', { N: 15, P: 15, K: 15 }),
   d('Schwefelsaures Ammoniak (21 N + 24 S)', { N: 21, S: 24 }),
