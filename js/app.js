@@ -5,7 +5,7 @@ import { packsFor, DEFAULT_PRODUCTS, DEFAULT_LOCATIONS, DEFAULT_SUPPLIERS, DEFAU
 /* Grundlagen                                                          */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 let D = null;                 // alle Daten (außer Fotos)
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -1257,6 +1257,13 @@ async function importFile(input, mode) {
       return map;
     };
     const pm = mapIds('products', x => x.cat + '|' + x.name.toLowerCase());
+    // Fehlende Nährstoffwerte bei vorhandenen Produkten ergänzen (nichts überschreiben)
+    for (const it of nd.products) {
+      const ex = D.products.find(x => x.id === pm[it.id]);
+      if (!ex || ex === it || !it.nut) continue;
+      for (const [k] of NUTRIENTS) if (!Number(ex.nut[k]) && Number(it.nut[k])) ex.nut[k] = Number(it.nut[k]);
+      if (!ex.lastPack && it.lastPack) ex.lastPack = it.lastPack;
+    }
     const lm = mapIds('locations', x => x.name.toLowerCase());
     const sm = mapIds('suppliers', x => x.name.toLowerCase());
     const um = mapIds('purposes', x => x.name.toLowerCase());
