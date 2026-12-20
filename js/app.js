@@ -5,7 +5,7 @@ import { packsFor, DEFAULT_PRODUCTS, DEFAULT_LOCATIONS, DEFAULT_SUPPLIERS, DEFAU
 /* Grundlagen                                                          */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.2.2';
 let D = null;                 // alle Daten (außer Fotos)
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -215,8 +215,13 @@ const V = html => { $('#view').innerHTML = html; };
 
 const ui = { cat: 'alle', loc: 'alle', vYear: 'alle', vType: 'alle', vProd: 'alle', aYear: thisYear(), aMonth: 'duenger', aCmp: 'duenger' };
 
+// Gebinde für die Umrechnung: vom letzten echten Einkauf / der letzten Inventur mit Gebinde (keine Nachträge)
+function stockPack(p) {
+  const t = D.tx.filter(x => x.productId === p.id && (x.type === 'kauf' || x.type === 'inventur') && x.packSize).sort(byDate).pop();
+  return t ? { l: t.packLabel, s: t.packSize } : p.lastPack;
+}
 function approxPacks(p, q) {
-  const lp = p.lastPack;
+  const lp = stockPack(p);
   if (!lp || !lp.s || q <= 0) return '';
   if (p.unit === 'E' && lp.s === 1) return q >= 1 ? `${nf(q * 50000, 0)} Körner` : '';
   return `≈ ${nf(q / lp.s, 1)} × ${lp.l}`;
@@ -786,7 +791,7 @@ function viewForm(m, q) {
     rec.photos = $('#thumbs') ? [...photos] : [];
 
     if (newProduct) D.products.push(newProduct);
-    if (qv.packSize && (type === 'kauf' || type === 'historie')) p.lastPack = { l: qv.packLabel, s: qv.packSize };
+    if (qv.packSize && type === 'kauf') p.lastPack = { l: qv.packLabel, s: qv.packSize };
     else if (qv.packSize && !p.lastPack) p.lastPack = { l: qv.packLabel, s: qv.packSize };
     if (!t) D.tx.push(rec);
     D.meta.lastProduct[type] = p.id;

@@ -1,6 +1,6 @@
 // Offline-Betrieb: App-Dateien werden auf dem Handy zwischengespeichert.
 // Bei jeder neuen Version CACHE erhöhen.
-const CACHE = 'ds-v1.2.1';
+const CACHE = 'ds-v1.2.2';
 const FILES = [
   './', './index.html', './css/style.css', './js/app.js', './js/db.js', './js/defaults.js',
   './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
