@@ -5,7 +5,7 @@ import { packsFor, DEFAULT_PRODUCTS, DEFAULT_LOCATIONS, DEFAULT_SUPPLIERS, DEFAU
 /* Grundlagen                                                          */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 let D = null;                 // alle Daten (außer Fotos)
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -969,6 +969,14 @@ function metricFmt(metric) {
   return v => `${nf(v, 0)} kg`;
 }
 
+// „N 27 % · P₂O₅ 0 % · K₂O 0 %“ (+ MgO, S, CaO nur wenn vorhanden)
+function nutLine(p) {
+  const v = k => Number(p.nut[k]) || 0;
+  const parts = [['N', 'N'], ['P', 'P₂O₅'], ['K', 'K₂O']].map(([k, l]) => `${l} ${nf(v(k), 1)} %`);
+  for (const [k, l] of [['Mg', 'MgO'], ['S', 'S'], ['Ca', 'CaO']]) if (v(k)) parts.push(`${l} ${nf(v(k), 1)} %`);
+  return parts.join(' · ');
+}
+
 function viewAuswertung() {
   const years = allYears();
   if (!years.includes(ui.aYear)) ui.aYear = years[years.length - 1];
@@ -1011,7 +1019,7 @@ function viewAuswertung() {
         ${list.map(id => {
           const p = prod(id), r = P[id];
           const avg = r.costQty ? (isKg(p) ? `${eur(r.cost / r.costQty * 1000)}/t` : `${eur(r.cost / r.costQty)}/E`) : '–';
-          return `<tr class="pname"><td colspan="4"><b>${esc(p.name)}</b>${round(r.corr) ? ` <span class="small muted">· Inventur-Korrektur ${r.corr > 0 ? '+' : ''}${fmtQ(r.corr, p)}</span>` : ''}</td></tr>
+          return `<tr class="pname"><td colspan="4"><div class="pn"><b>${esc(p.name)}</b>${p.cat === 'duenger' ? `<span class="nut">${esc(nutLine(p))}</span>` : ''}</div>${round(r.corr) ? ` <span class="small muted">· Inventur-Korrektur ${r.corr > 0 ? '+' : ''}${fmtQ(r.corr, p)}</span>` : ''}</td></tr>
             <tr class="nums"><td>${fmtQ(r.buy, p)}</td><td>${r.cost ? eur(r.cost) : '–'}</td><td>${avg}</td><td>${fmtQ(r.use, p)}</td></tr>`;
         }).join('')}</table></div>`;
     };

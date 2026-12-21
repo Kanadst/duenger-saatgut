@@ -146,3 +146,5 @@ table.t td { white-space: nowrap; }
 table.t tr.pname td { border-bottom: 0; padding-bottom: 0; text-align: left; white-space: normal; }
 table.t tr.nums td:first-child { text-align: right; }
 table.t tr.nums th:first-child { text-align: right; }
+.pn { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 10px; }
+.pn .nut { font-size: .82rem; color: var(--green-dark); background: var(--green-light); border-radius: 8px; padding: 2px 7px; white-space: nowrap; }
