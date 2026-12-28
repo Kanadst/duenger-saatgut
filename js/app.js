@@ -5,7 +5,7 @@ import { packsFor, DEFAULT_PRODUCTS, DEFAULT_LOCATIONS, DEFAULT_SUPPLIERS, DEFAU
 /* Grundlagen                                                          */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 let D = null;                 // alle Daten (außer Fotos)
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -1092,10 +1092,10 @@ function viewBericht() {
   const opt = (id, val, list) => `<select id="${id}">${list.map(([v, l]) => `<option value="${v}" ${String(v) === String(val) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   V(`<div class="no-print">
       <div class="row">
-        <label class="f"><span>Jahr</span>${opt('rYear', r.year, years.map(y => [y, y]))}</label>
+        <label class="f" id="rYearL"><span>Jahr</span>${opt('rYear', r.year, years.map(y => [y, y]))}</label>
         <label class="f"><span>Was</span>${opt('rCat', r.cat, [['duenger', 'Mineraldünger'], ['saatgut', 'Saatgut']])}</label>
       </div>
-      <label class="f"><span>Art</span>${opt('rKind', r.kind, [['verbrauch', 'Verbrauch'], ['zukauf', 'Zukauf'], ['beides', 'Zukauf und Verbrauch']])}</label>
+      <label class="f"><span>Art</span>${opt('rKind', r.kind, [['bestand', 'Aktueller Lagerbestand'], ['verbrauch', 'Verbrauch'], ['zukauf', 'Zukauf'], ['beides', 'Zukauf und Verbrauch']])}</label>
       <label class="f"><span>Betrieb / Name für die Kopfzeile (optional)</span><input id="rFarm" value="${esc(D.meta.farmName || '')}" placeholder="z. B. Betrieb Mustermann"></label>
       <label class="f row" style="align-items:center"><input type="checkbox" id="rDetail" ${r.detail ? 'checked' : ''} style="width:26px;min-height:26px;flex:0 0 26px"><span style="margin:0">Einzelbuchungen mit ausdrucken</span></label>
       <button class="btn primary block" id="rPrint">🖨️ Drucken / als PDF speichern</button>
@@ -1105,21 +1105,51 @@ function viewBericht() {
     <div id="report" class="report">${reportHtml(r)}</div>`);
   const upd = () => {
     r.year = Number($('#rYear').value); r.cat = $('#rCat').value; r.kind = $('#rKind').value; r.detail = $('#rDetail').checked;
+    $('#rYearL').hidden = r.kind === 'bestand';
     $('#report').innerHTML = reportHtml(r);
   };
+  $('#rYearL').hidden = r.kind === 'bestand';
   ['rYear', 'rCat', 'rKind', 'rDetail'].forEach(id => $('#' + id).addEventListener('change', upd));
   $('#rFarm').addEventListener('change', async () => { D.meta.farmName = $('#rFarm').value.trim(); await save(); $('#report').innerHTML = reportHtml(r); });
   $('#rPrint').onclick = async () => {
     D.meta.farmName = $('#rFarm').value.trim(); await save(); $('#report').innerHTML = reportHtml(r);
     const old = document.title;
-    const what = (r.cat === 'duenger' ? 'Mineraldünger' : 'Saatgut') + '-' + ({ verbrauch: 'Verbrauch', zukauf: 'Zukauf', beides: 'Zukauf-Verbrauch' }[r.kind]);
-    document.title = `${what}-${r.year}`;   // wird als Dateiname für das PDF vorgeschlagen
+    const what = (r.cat === 'duenger' ? 'Mineraldünger' : 'Saatgut') + '-' + ({ bestand: 'Lagerbestand', verbrauch: 'Verbrauch', zukauf: 'Zukauf', beides: 'Zukauf-Verbrauch' }[r.kind]);
+    document.title = r.kind === 'bestand' ? `${what}-${today()}` : `${what}-${r.year}`;   // wird als Dateiname für das PDF vorgeschlagen
     window.print();
     setTimeout(() => { document.title = old; }, 1500);
   };
 }
 
+function bestandHtml(r) {
+  const isD = r.cat === 'duenger', catName = isD ? 'Mineraldünger' : 'Saatgut';
+  const { stock, packs } = compute();
+  let html = `<div class="rep-head"><div><div class="rep-title">${catName} – Lagerbestand</div>${D.meta.farmName ? `<div>${esc(D.meta.farmName)}</div>` : ''}</div>
+    <div class="rep-date">Stand ${new Date().toLocaleDateString('de-AT')}</div></div>`;
+  const ids = D.products.filter(p => p.cat === r.cat && round(totalOf(stock[p.id])) > 0).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  if (!ids.length) return html + `<p>Derzeit kein ${catName} auf Lager.</p>`;
+  const tot = { qty: 0, N: 0, P: 0, K: 0, S: 0 };
+  let rows = '';
+  for (const p of ids) {
+    const m = stock[p.id], q = totalOf(m), n = nutrientsOf(p, q);
+    if (isKg(p)) tot.qty += q; for (const k of ['N', 'P', 'K', 'S']) tot[k] += n[k];
+    const locs = Object.entries(m).filter(([, v]) => round(v) > 0).map(([l, v]) => {
+      const pt = packText(p, [(packs[p.id] || {})[l]]);
+      return `<div class="rep-sub">${esc(listName('locations', l))}: ${fmtQ(v, p)}${pt ? ' – ' + esc(pt) : ''}</div>`;
+    }).join('');
+    rows += `<tr><td><b>${esc(p.name)}</b><div class="rep-sub">${esc(isD ? nutLine(p) : (SAAT_GRUPPEN[p.group] || ''))}</div>${locs}</td>
+      <td>${fmtQ(q, p)}${p.unit === 'E' ? `<div class="rep-sub">${nf(q * 50000, 0)} Körner</div>` : ''}</td>
+      ${isD ? `<td>${nf(n.N, 0)}</td><td>${nf(n.P, 0)}</td><td>${nf(n.K, 0)}</td><td>${nf(n.S, 0)}</td>` : ''}</tr>`;
+  }
+  html += isD
+    ? `<table class="rep-t"><thead><tr><th>Dünger · Lagerort · Gebinde</th><th>Bestand</th><th>N kg</th><th>P₂O₅ kg</th><th>K₂O kg</th><th>S kg</th></tr></thead><tbody>${rows}</tbody>
+       <tfoot><tr><td>Summe</td><td>${nf(tot.qty, 0)} kg</td><td>${nf(tot.N, 0)}</td><td>${nf(tot.P, 0)}</td><td>${nf(tot.K, 0)}</td><td>${nf(tot.S, 0)}</td></tr></tfoot></table>`
+    : `<table class="rep-t"><thead><tr><th>Saatgut · Lagerort · Gebinde</th><th>Bestand</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return html + `<div class="rep-foot">Dünger &amp; Saatgut · Bestand laut Buchungen und Inventuren</div>`;
+}
+
 function reportHtml(r) {
+  if (r.kind === 'bestand') return bestandHtml(r);
   const Y = r.year, isD = r.cat === 'duenger';
   const kinds = r.kind === 'beides' ? ['zukauf', 'verbrauch'] : [r.kind];
   const catName = isD ? 'Mineraldünger' : 'Saatgut';
