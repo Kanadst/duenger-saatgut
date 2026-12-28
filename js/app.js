@@ -5,7 +5,7 @@ import { packsFor, DEFAULT_PRODUCTS, DEFAULT_LOCATIONS, DEFAULT_SUPPLIERS, DEFAU
 /* Grundlagen                                                          */
 /* ------------------------------------------------------------------ */
 
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.4.0';
 let D = null;                 // alle Daten (außer Fotos)
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -195,6 +195,7 @@ const routes = [
   [/^einstellungen\/(locations|suppliers|purposes)$/, viewListEdit, 'mehr'],
   [/^sicherung$/, viewSicherung, 'mehr'],
   [/^info$/, viewInfo, 'mehr'],
+  [/^bericht$/, viewBericht, 'auswertung'],
 ];
 
 const navStack = [];
@@ -995,6 +996,7 @@ function viewAuswertung() {
   }
 
   let html = `<label class="f"><select id="aYear">${years.slice().reverse().map(y => `<option ${y === Y ? 'selected' : ''}>${y}</option>`).join('')}</select></label>`;
+  html += `<a class="btn block" href="#/bericht" style="margin-bottom:12px">🖨️ Jahresbericht drucken / als PDF</a>`;
   if (!ids.length) {
     html += `<div class="empty"><span class="ti">📊</span>Für ${Y} gibt es noch keine Buchungen.</div>`;
   } else {
@@ -1079,6 +1081,106 @@ function viewAuswertung() {
 }
 
 /* ------------------------------------------------------------------ */
+/* Jahresbericht zum Drucken / als PDF                                 */
+/* ------------------------------------------------------------------ */
+
+function viewBericht() {
+  setTitle('Jahresbericht');
+  const years = allYears().slice().reverse();
+  const r = (ui.rep ||= { year: ui.aYear || thisYear(), cat: 'duenger', kind: 'verbrauch', detail: true });
+  if (!years.includes(r.year)) r.year = years[0];
+  const opt = (id, val, list) => `<select id="${id}">${list.map(([v, l]) => `<option value="${v}" ${String(v) === String(val) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+  V(`<div class="no-print">
+      <div class="row">
+        <label class="f"><span>Jahr</span>${opt('rYear', r.year, years.map(y => [y, y]))}</label>
+        <label class="f"><span>Was</span>${opt('rCat', r.cat, [['duenger', 'Mineraldünger'], ['saatgut', 'Saatgut']])}</label>
+      </div>
+      <label class="f"><span>Art</span>${opt('rKind', r.kind, [['verbrauch', 'Verbrauch'], ['zukauf', 'Zukauf'], ['beides', 'Zukauf und Verbrauch']])}</label>
+      <label class="f"><span>Betrieb / Name für die Kopfzeile (optional)</span><input id="rFarm" value="${esc(D.meta.farmName || '')}" placeholder="z. B. Betrieb Mustermann"></label>
+      <label class="f row" style="align-items:center"><input type="checkbox" id="rDetail" ${r.detail ? 'checked' : ''} style="width:26px;min-height:26px;flex:0 0 26px"><span style="margin:0">Einzelbuchungen mit ausdrucken</span></label>
+      <button class="btn primary block" id="rPrint">🖨️ Drucken / als PDF speichern</button>
+      <p class="small muted">Im Druckfenster oben den <b>Drucker</b> wählen – oder <b>„Als PDF speichern“</b>.</p>
+      <h2>Vorschau</h2>
+    </div>
+    <div id="report" class="report">${reportHtml(r)}</div>`);
+  const upd = () => {
+    r.year = Number($('#rYear').value); r.cat = $('#rCat').value; r.kind = $('#rKind').value; r.detail = $('#rDetail').checked;
+    $('#report').innerHTML = reportHtml(r);
+  };
+  ['rYear', 'rCat', 'rKind', 'rDetail'].forEach(id => $('#' + id).addEventListener('change', upd));
+  $('#rFarm').addEventListener('change', async () => { D.meta.farmName = $('#rFarm').value.trim(); await save(); $('#report').innerHTML = reportHtml(r); });
+  $('#rPrint').onclick = async () => {
+    D.meta.farmName = $('#rFarm').value.trim(); await save(); $('#report').innerHTML = reportHtml(r);
+    const old = document.title;
+    const what = (r.cat === 'duenger' ? 'Mineraldünger' : 'Saatgut') + '-' + ({ verbrauch: 'Verbrauch', zukauf: 'Zukauf', beides: 'Zukauf-Verbrauch' }[r.kind]);
+    document.title = `${what}-${r.year}`;   // wird als Dateiname für das PDF vorgeschlagen
+    window.print();
+    setTimeout(() => { document.title = old; }, 1500);
+  };
+}
+
+function reportHtml(r) {
+  const Y = r.year, isD = r.cat === 'duenger';
+  const kinds = r.kind === 'beides' ? ['zukauf', 'verbrauch'] : [r.kind];
+  const catName = isD ? 'Mineraldünger' : 'Saatgut';
+  const title = `${catName} – ${r.kind === 'beides' ? 'Zukauf und Verbrauch' : r.kind === 'zukauf' ? 'Zukauf' : 'Verbrauch'} ${Y}`;
+  const txs = D.tx.filter(t => yearOf(t) === Y && prod(t.productId) && prod(t.productId).cat === r.cat);
+  let html = `<div class="rep-head"><div><div class="rep-title">${esc(title)}</div>${D.meta.farmName ? `<div>${esc(D.meta.farmName)}</div>` : ''}</div>
+    <div class="rep-date">Erstellt am ${new Date().toLocaleDateString('de-AT')}</div></div>`;
+
+  for (const kind of kinds) {
+    const sel = txs.filter(t => kind === 'zukauf' ? isBuy(t) : isUse(t));
+    if (kinds.length > 1) html += `<h3 class="rep-h">${kind === 'zukauf' ? 'Zukauf' : 'Verbrauch'} ${Y}</h3>`;
+    if (!sel.length) { html += `<p>Keine ${kind === 'zukauf' ? 'Zukäufe' : 'Verbräuche'} im Jahr ${Y} erfasst.</p>`; continue; }
+    // Summen pro Produkt
+    const agg = {};
+    for (const t of sel) {
+      const a = (agg[t.productId] ||= { qty: 0, cost: 0, costQty: 0, supp: new Set(), purp: new Set() });
+      a.qty += t.qty;
+      if (t.price) { a.cost += t.price; a.costQty += t.qty; }
+      if (t.supplier) a.supp.add(listName('suppliers', t.supplier));
+      if (t.purpose) a.purp.add(listName('purposes', t.purpose));
+    }
+    const ids = Object.keys(agg).sort((a, b) => prod(a).name.localeCompare(prod(b).name, 'de'));
+    const tot = { qty: 0, cost: 0, N: 0, P: 0, K: 0, S: 0 };
+    let rows = '';
+    for (const id of ids) {
+      const p = prod(id), a = agg[id], n = nutrientsOf(p, a.qty);
+      tot.cost += a.cost; if (isKg(p)) tot.qty += a.qty;
+      for (const k of ['N', 'P', 'K', 'S']) tot[k] += n[k];
+      const extra = kind === 'zukauf' ? [...a.supp].join(', ') : [...a.purp].join(', ');
+      if (isD) {
+        rows += `<tr><td><b>${esc(p.name)}</b><div class="rep-sub">${esc(nutLine(p))}</div>${extra ? `<div class="rep-sub">${esc(extra)}</div>` : ''}</td>
+          <td>${fmtQ(a.qty, p)}</td>${kind === 'zukauf' ? `<td>${a.cost ? eur(a.cost) : '–'}</td>` : ''}
+          <td>${nf(n.N, 0)}</td><td>${nf(n.P, 0)}</td><td>${nf(n.K, 0)}</td><td>${nf(n.S, 0)}</td></tr>`;
+      } else {
+        rows += `<tr><td><b>${esc(p.name)}</b><div class="rep-sub">${esc(SAAT_GRUPPEN[p.group] || '')}${extra ? ' · ' + esc(extra) : ''}</div></td>
+          <td>${fmtQ(a.qty, p)}${p.unit === 'E' ? `<div class="rep-sub">${nf(a.qty * 50000, 0)} Körner</div>` : ''}</td>${kind === 'zukauf' ? `<td>${a.cost ? eur(a.cost) : '–'}</td>` : ''}</tr>`;
+      }
+    }
+    const zk = kind === 'zukauf';
+    if (isD) {
+      html += `<table class="rep-t"><thead><tr><th>Dünger</th><th>Menge</th>${zk ? '<th>Kosten</th>' : ''}<th>N kg</th><th>P₂O₅ kg</th><th>K₂O kg</th><th>S kg</th></tr></thead>
+        <tbody>${rows}</tbody><tfoot><tr><td>Summe</td><td>${nf(tot.qty, 0)} kg</td>${zk ? `<td>${tot.cost ? eur(tot.cost) : '–'}</td>` : ''}
+        <td>${nf(tot.N, 0)}</td><td>${nf(tot.P, 0)}</td><td>${nf(tot.K, 0)}</td><td>${nf(tot.S, 0)}</td></tr></tfoot></table>`;
+    } else {
+      html += `<table class="rep-t"><thead><tr><th>Saatgut</th><th>Menge</th>${zk ? '<th>Kosten</th>' : ''}</tr></thead>
+        <tbody>${rows}</tbody>${zk ? `<tfoot><tr><td>Summe</td><td></td><td>${tot.cost ? eur(tot.cost) : '–'}</td></tr></tfoot>` : ''}</table>`;
+    }
+    if (r.detail) {
+      const list = sel.slice().sort(byDate);
+      html += `<div class="rep-small-h">Einzelbuchungen</div><table class="rep-t rep-detail"><thead><tr><th>Datum</th><th>Produkt</th><th>Menge</th><th>Gebinde</th><th>${zk ? 'Lieferant / Rechnung' : 'Wofür'}</th>${zk ? '<th>Preis</th>' : ''}</tr></thead><tbody>
+        ${list.map(t => { const p = prod(t.productId); return `<tr><td>${t.type === 'historie' ? 'Jahressumme' : fmtDate(t.date)}</td><td>${esc(p.name)}</td><td>${fmtQ(t.qty, p)}</td>
+          <td>${t.packSize && t.packCount != null ? `${nf(t.packCount, 2)} × ${esc(t.packLabel)}` : ''}</td>
+          <td>${zk ? esc([listName('suppliers', t.supplier), t.invoice].filter(Boolean).join(' · ')) : esc(listName('purposes', t.purpose))}${t.note ? `<div class="rep-sub">${esc(t.note)}</div>` : ''}</td>
+          ${zk ? `<td>${t.price ? eur(t.price) : '–'}</td>` : ''}</tr>`; }).join('')}</tbody></table>`;
+    }
+  }
+  html += `<div class="rep-foot">Dünger &amp; Saatgut · Mengen in kg${isD ? ' · Nährstoffe = Menge × Gehalt laut Produktangabe' : ''}</div>`;
+  return html;
+}
+
+/* ------------------------------------------------------------------ */
 /* Mehr / Einstellungen                                                */
 /* ------------------------------------------------------------------ */
 
@@ -1093,6 +1195,7 @@ async function viewMehr() {
       <a class="list-item" href="#/einstellungen/purposes"><span>🌱 Verwendungszwecke</span><span class="chev">›</span></a>
     </div>
     <div class="card">
+      <a class="list-item" href="#/bericht"><span>🖨️ Jahresbericht drucken / PDF</span><span class="chev">›</span></a>
       <a class="list-item" href="#/sicherung"><span>💾 Datensicherung & Excel-Export<div class="small muted">Letzte Sicherung: ${lb}</div></span><span class="chev">›</span></a>
       <a class="list-item" href="#/info"><span>ℹ️ Über die App</span><span class="chev">›</span></a>
     </div>`);
